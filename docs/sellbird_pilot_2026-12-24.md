@@ -64,3 +64,17 @@ Same 11 people at the 7 companies, checked with a Reoon key (~18 free checks use
 2. Send DNGun2 *every* named person, not only Sellbird's title matches, and let
    DNGun2's authority scoring rank them (it would have kept Admiral's EV lead).
 3. For enterprise, test Hunter domain search (`HUNTER_API_KEY`) on the same 10 companies.
+
+## Import into the local DNGun2 DB (2026-12-24)
+
+- Backed up first: `data/dngun.sqlite3.bak-2026-12-24` on the owner's PC.
+- Added 6 prospects (segment `FINTECH`, status `NEW`): Clearcover, Kin, Zego,
+  Cuvva, Jerry, Openly. They skipped DNGun2 qualification (hypothesis, scoring).
+- Posted 10 decision makers with EMAIL contact paths: 3 verified (confidence 95),
+  7 risky/catch-all (confidence 40, `verified=false`). Nothing was sent.
+
+## Follow-up: authority scoring quirks seen on import
+
+- "Co-Founder and CTO" and "Co-Founder and VP of Operations" scored 95, same as the CEO.
+  The engine seems to key on "Founder" anywhere in the title.
+- "President and CFO" and "Founding partner" scored 20 (the floor).
