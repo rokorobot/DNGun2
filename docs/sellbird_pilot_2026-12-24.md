@@ -73,8 +73,12 @@ Same 11 people at the 7 companies, checked with a Reoon key (~18 free checks use
 - Posted 10 decision makers with EMAIL contact paths: 3 verified (confidence 95),
   7 risky/catch-all (confidence 40, `verified=false`). Nothing was sent.
 
-## Follow-up: authority scoring quirks seen on import
+## Authority scoring fix (2026-12-24)
 
-- "Co-Founder and CTO" and "Co-Founder and VP of Operations" scored 95, same as the CEO.
-  The engine seems to key on "Founder" anywhere in the title.
-- "President and CFO" and "Founding partner" scored 20 (the floor).
+The import showed founder titles always scoring 95 (first YAML rule won) and
+"President and CFO" / "Founding partner" falling to the default 20. Fixed in
+`authority_engine.py` + `authority_rules.yaml`: founder is a +15 bonus on a
+function (capped at 95), the strongest matching role wins, and President (85),
+CFO (45) and "founding partner" rules were added. Stored scores were
+recalculated: Jerry CTO 95 -> 45, Jerry VP Operations 95 -> 70, Clearcover
+President and CFO 20 -> 85, Openly founding partner 20 -> 95.
