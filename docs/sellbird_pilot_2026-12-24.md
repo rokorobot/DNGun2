@@ -32,7 +32,7 @@ No emails sent. The DNGun2 DB had only seed data (`example.com`), so it was not 
 
 ## Re-run with Reoon verification
 
-Same 10 people at the 7 companies, checked with a Reoon key (~18 free checks used).
+Same 11 people at the 7 companies, checked with a Reoon key (~18 free checks used).
 
 - Sellbird checks **one** address per person (`first.last@` by default) and
   stops. Result: 0 verified, 7 risky (catch-all domain), 3 invalid, 1 inconclusive.
