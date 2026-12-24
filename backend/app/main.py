@@ -536,7 +536,10 @@ def create_app(
         data: OfferCreate,
         repository: Repository = Depends(get_repository),
     ) -> Offer:
-        return repository.create_offer(data)
+        try:
+            return repository.create_offer(data)
+        except RepositoryConflictError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
 
     @app.get("/offers", response_model=list[Offer])
     def list_offers(repository: Repository = Depends(get_repository)) -> list[Offer]:

@@ -55,7 +55,11 @@ path is needed for company-specific reasoning.
    needs every word of the offer signal's name. Refits: Coprod 83 -> 45,
    RobotShop/RoboStore 81 -> 51 (now top), seed rows 63 -> 33 WEAK_FIT.
    Fixed too: recalculating fits crashed (UNIQUE constraint) once fits existed.
-2. Seed rows no longer rank as robotics fits, but the MVP-0 seed data is still in the DB.
-3. Three duplicate RobotStore.app offers exist (`O-086DC810E4`, `O-6B597E8B96`,
-   `O-AFE5AC81A0`).
+2. ~~MVP-0 seed data~~ deleted from the owner's DB the same day: 25 "Seed Agency"
+   prospects (cascading 121 signals, scores, fits, 25 sample outcomes), the
+   "MVP 0 Seed Campaign" batch and its 2 evidence entries and 1 confidence update.
+   Backup: `data/dngun.sqlite3.bak-2026-12-24-pre-cleanup`.
+3. ~~Duplicate RobotStore.app offers~~: `O-086DC810E4` and `O-6B597E8B96` deleted
+   (identical profiles, no hypotheses), `O-AFE5AC81A0` kept. `POST /offers` now
+   rejects a second domain offer with the same name (409).
 4. GDELT access: the radar needs another news source or a retry schedule.
