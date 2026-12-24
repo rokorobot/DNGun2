@@ -10,8 +10,11 @@ a JSON + Markdown report. It never sends email.
         backend/sample_data/sellbird_pilot_companies.csv --out /tmp/sb/pilot
 
 With --dngun-url, rows whose CSV has a prospect_id are posted to DNGun2 as
-decision makers (+ EMAIL contact paths). Only `verified` emails are posted
-unless --allow-status adds more.
+decision makers (+ EMAIL contact paths). `verified` and `risky` (catch-all
+domain: the server accepts any address, so it can't be proven) are posted by
+default; risky ones get verified=false and confidence 40. Use
+--allow-status verified for the strict bar. This script never sends email;
+every send still needs a person's approval.
 """
 
 import argparse
@@ -41,6 +44,9 @@ DOMAIN_BUYER_TITLES = [
     "Director of Growth", "Director of Marketing", "Director of Digital",
     "Corporate Development", "Domain Portfolio Manager",
 ]
+
+
+CONFIDENCE = {"verified": 95.0, "risky": 40.0, "guess": 15.0, "invalid": 0.0}
 
 
 async def retry_patterns(contact, domain, env, tries=4):
@@ -153,7 +159,7 @@ def post_to_dngun(results, base_url, allowed):
                 if c["email"]:
                     client.post(f"/decision-makers/{dm.json()['id']}/contact-paths", json={
                         "type": "EMAIL", "value": c["email"], "source": "SELLBIRD",
-                        "confidence": 95.0 if c["email_status"] == "verified" else 60.0,
+                        "confidence": CONFIDENCE[c["email_status"]],
                         "verified": c["email_status"] == "verified"}).raise_for_status()
                 posted += 1
     return posted
@@ -166,7 +172,8 @@ def main():
     p.add_argument("--max-per-company", type=int, default=5)
     p.add_argument("--config", default=None, help="sellbird.yaml (default: Sellbird's own)")
     p.add_argument("--dngun-url", default="", help="e.g. http://127.0.0.1:8000")
-    p.add_argument("--allow-status", default="verified", help="comma list, e.g. verified,risky")
+    p.add_argument("--allow-status", default="verified,risky",
+                   help="comma list of email statuses to post (default: verified,risky)")
     args = p.parse_args()
 
     with open(args.csv, newline="", encoding="utf-8") as f:

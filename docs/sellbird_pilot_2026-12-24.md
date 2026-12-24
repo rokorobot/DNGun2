@@ -57,8 +57,10 @@ Same 11 people at the 7 companies, checked with a Reoon key (~18 free checks use
 
 ## Next steps
 
-1. Decide whether `risky` (catch-all) contacts may be imported as low-confidence
-   contact paths. Most startup domains are catch-all.
+1. Decided 2026-12-24: `risky` (catch-all) contacts are imported by default as
+   EMAIL contact paths with `verified=false`, confidence 40 (verified = 95).
+   Every send needs a person's approval; the adapter never sends.
+   With this, 6/7 companies with a found buyer are reachable (was 2/7).
 2. Send DNGun2 *every* named person, not only Sellbird's title matches, and let
    DNGun2's authority scoring rank them (it would have kept Admiral's EV lead).
 3. For enterprise, test Hunter domain search (`HUNTER_API_KEY`) on the same 10 companies.
