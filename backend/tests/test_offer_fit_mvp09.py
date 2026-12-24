@@ -127,3 +127,37 @@ def _approved_robotics_offer(client: TestClient) -> dict:
     ).json()
     client.post(f"/offers/{offer['id']}/proposals/{proposal['id']}/approve")
     return offer
+
+
+def test_signal_fit_needs_the_whole_signal_name_not_one_shared_word():
+    """RobotStore.app run (2026-12-24): a note mentioning "robotics" earned the
+    tier-1 "Robotics hiring" signal, and seed "Hiring SDR" did too."""
+    from app.offer_fit import _signal_fit
+    from app.schemas import Signal
+
+    class _Profile:
+        signalProfiles = [
+            type("S", (), {"signal_name": "Robotics hiring", "rationale": "Hiring indicates budget.", "tier": 1})(),
+            type("S", (), {"signal_name": "Fundraising", "rationale": "Fresh capital.", "tier": 2})(),
+        ]
+
+    def sig(signal_type, notes=None):
+        return Signal(id="S", prospect_id="P", signal_type=signal_type, tier=2, score=3,
+                      notes=notes, created_at="2026-12-24T00:00:00+00:00")
+
+    assert _signal_fit(_Profile, [sig("Fundraising", "Swiss robotics startup raised $6M")], []) == 12
+    assert _signal_fit(_Profile, [sig("Hiring SDR")], []) == 0
+    assert _signal_fit(_Profile, [sig("Hiring", "Hiring robotics engineers")], []) == 18
+
+
+def test_fit_recalculation_replaces_existing_fits(tmp_path):
+    """Recalculating crashed with a UNIQUE constraint error once fits existed."""
+    client = TestClient(create_app(tmp_path / "fit.sqlite3"))
+    offer = _approved_robotics_offer(client)
+    client.post("/prospects", json={"company_name": "Robot Distributor", "segment": "AI_AUTOMATION"})
+
+    first = client.post(f"/offers/{offer['id']}/fit/prospects")
+    second = client.post(f"/offers/{offer['id']}/fit/prospects")
+
+    assert first.status_code == 200 and second.status_code == 200
+    assert len(client.get(f"/offers/{offer['id']}/fit/prospects").json()) == 1

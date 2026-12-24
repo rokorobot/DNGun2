@@ -660,6 +660,9 @@ class Repository:
         ).all()
         for row in existing:
             self.session.delete(row)
+        # Flush the deletes first: SQLAlchemy otherwise inserts before it
+        # deletes, and the (offer_id, prospect_id) unique index rejects a recalc.
+        self.session.flush()
         for fit in fits:
             self.session.add(
                 models.OfferProspectFitModel(

@@ -51,12 +51,11 @@ path is needed for company-specific reasoning.
 
 ## Follow-ups (not fixed)
 
-1. **Offer fit rewards the word "robotics".** `offer_fit._signal_fit` matches any
-   shared token, so a note containing "robotics" earns the tier-1 "Robotics hiring"
-   signal (+18) with no hiring evidence. That is why Coprod ranks first and
-   Humanoid ($152M raise) ranks last.
-2. **Seed data pollutes fits.** "Seed Agency" rows score 63 POSSIBLE_FIT for a
-   robotics domain. Delete or flag the MVP-0 seed rows.
+1. ~~Offer fit rewards the word "robotics".~~ Fixed the same day: a match now
+   needs every word of the offer signal's name. Refits: Coprod 83 -> 45,
+   RobotShop/RoboStore 81 -> 51 (now top), seed rows 63 -> 33 WEAK_FIT.
+   Fixed too: recalculating fits crashed (UNIQUE constraint) once fits existed.
+2. Seed rows no longer rank as robotics fits, but the MVP-0 seed data is still in the DB.
 3. Three duplicate RobotStore.app offers exist (`O-086DC810E4`, `O-6B597E8B96`,
    `O-AFE5AC81A0`).
 4. GDELT access: the radar needs another news source or a retry schedule.

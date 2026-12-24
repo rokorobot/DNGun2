@@ -108,8 +108,12 @@ def _signal_fit(
     total = 0
     matched: list[str] = []
     for offer_signal in offer_profile.signalProfiles:
-        offer_tokens = _tokens(f"{offer_signal.signal_name} {offer_signal.rationale}")
-        if any(offer_tokens & signal_tokens for signal_tokens in prospect_signal_tokens):
+        # Every word of the offer signal's name must be in one prospect signal.
+        # Sharing one word is not evidence: a note that says "robotics" is not
+        # "Robotics hiring", and "Hiring SDR" is not either. The rationale is
+        # explanation, not a match target.
+        offer_tokens = _tokens(offer_signal.signal_name) - _STOPWORDS
+        if offer_tokens and any(offer_tokens <= signal_tokens for signal_tokens in prospect_signal_tokens):
             total += {1: 18, 2: 12, 3: 7}.get(offer_signal.tier, 7)
             matched.append(offer_signal.signal_name)
     if matched:
@@ -132,6 +136,9 @@ def _decision(total: int) -> OfferFitDecision:
     if total >= 40:
         return OfferFitDecision.POSSIBLE_FIT
     return OfferFitDecision.WEAK_FIT
+
+
+_STOPWORDS = {"a", "an", "and", "the", "of", "for", "in", "on", "to", "with"}
 
 
 def _tokens(value: str) -> set[str]:
