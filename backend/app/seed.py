@@ -35,6 +35,7 @@ def seed_mvp0(session: Session) -> dict[str, int | str]:
         ("WEB3", "Web3", "WEB3"),
         ("CREATOR_TOOLS", "Creator Tools", "CREATOR-TOOLS"),
         ("FINTECH", "Fintech", "FINTECH"),
+        ("INSURANCE", "Insurance", "INSURANCE"),
     ]
     for code, label, pdm_code in standard_segments:
         if not repository.get_segment_by_code(code):

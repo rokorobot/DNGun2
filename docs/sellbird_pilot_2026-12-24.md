@@ -68,7 +68,7 @@ Same 11 people at the 7 companies, checked with a Reoon key (~18 free checks use
 ## Import into the local DNGun2 DB (2026-12-24)
 
 - Backed up first: `data/dngun.sqlite3.bak-2026-12-24` on the owner's PC.
-- Added 6 prospects (segment `FINTECH`, status `NEW`): Clearcover, Kin, Zego,
+- Added 6 prospects (segment `INSURANCE`, added the same day; status `NEW`): Clearcover, Kin, Zego,
   Cuvva, Jerry, Openly. They skipped DNGun2 qualification (hypothesis, scoring).
 - Posted 10 decision makers with EMAIL contact paths: 3 verified (confidence 95),
   7 risky/catch-all (confidence 40, `verified=false`). Nothing was sent.
