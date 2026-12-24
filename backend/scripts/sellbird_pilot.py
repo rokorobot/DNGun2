@@ -41,6 +41,11 @@ DOMAIN_BUYER_TITLES = [
     "Chief Growth Officer", "Chief Strategy Officer",
     "Head of Digital", "Head of Brand", "Head of Marketing", "Head of Growth",
     "Head of Corporate Development", "VP Marketing", "VP Digital", "VP Brand",
+    # Sellbird matches words in order, so "VP Marketing" misses "VP of Marketing".
+    "VP of Marketing", "VP of Digital", "VP of Brand", "VP of Growth",
+    "Vice President Marketing", "Vice President of Marketing",
+    "Chief Growth", "Chief Revenue Officer", "Chief Business Officer",
+    "Chief Commercial Officer",
     "Director of Growth", "Director of Marketing", "Director of Digital",
     "Corporate Development", "Domain Portfolio Manager",
 ]
@@ -149,7 +154,12 @@ def post_to_dngun(results, base_url, allowed):
         for r in results:
             if not r.get("prospect_id"):
                 continue
+            existing = client.get(f"/prospects/{r['prospect_id']}/decision-makers")
+            existing.raise_for_status()
+            known = {dm["name"].strip().lower() for dm in existing.json()}
             for c in r["contacts"]:
+                if c["name"].strip().lower() in known:
+                    continue  # re-runs must not duplicate decision makers
                 if not is_person(c) or c["email_status"] not in allowed:
                     continue
                 dm = client.post(f"/prospects/{r['prospect_id']}/decision-makers", json={
