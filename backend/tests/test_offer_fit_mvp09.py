@@ -161,3 +161,14 @@ def test_fit_recalculation_replaces_existing_fits(tmp_path):
 
     assert first.status_code == 200 and second.status_code == 200
     assert len(client.get(f"/offers/{offer['id']}/fit/prospects").json()) == 1
+
+
+def test_duplicate_domain_offer_is_rejected(tmp_path):
+    """RobotStore.app existed three times, splitting profiles and fits."""
+    client = TestClient(create_app(tmp_path / "fit.sqlite3"))
+    first = client.post("/offers", json={"name": "RobotStore.app"})
+    again = client.post("/offers", json={"name": " robotstore.APP "})
+
+    assert first.status_code == 201
+    assert again.status_code == 409
+    assert first.json()["id"] in again.json()["detail"]

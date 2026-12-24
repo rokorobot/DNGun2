@@ -4,13 +4,14 @@ import json
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import models
 from .reasoning_confidence import compute_reasoning_confidence
 from .schemas import (
     EvidenceStatus,
+    OfferType,
     HypothesisSource,
     HypothesisStatus,
     ReviewerAssessment,
@@ -448,6 +449,17 @@ class Repository:
         return [ConfidenceUpdate.model_validate(row) for row in rows]
 
     def create_offer(self, data: OfferCreate) -> Offer:
+        if data.offer_type == OfferType.DOMAIN_NAME:
+            # One offer per domain: duplicates split profiles, fits and
+            # hypotheses across copies (RobotStore.app had three).
+            existing = self.session.scalar(
+                select(models.OfferModel.id).where(
+                    func.lower(models.OfferModel.name) == data.name.strip().lower(),
+                    models.OfferModel.offer_type == OfferType.DOMAIN_NAME.value,
+                )
+            )
+            if existing:
+                raise RepositoryConflictError(f"Domain offer '{data.name}' already exists as {existing}")
         model = models.OfferModel(
             id=prefixed_id("O"),
             created_at=utc_now_iso(),
