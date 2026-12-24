@@ -75,6 +75,7 @@ def migrate(db_path: Path | None = None) -> None:
             ("WEB3", "Web3", "WEB3"),
             ("CREATOR_TOOLS", "Creator Tools", "CREATOR-TOOLS"),
             ("FINTECH", "Fintech", "FINTECH"),
+            ("INSURANCE", "Insurance", "INSURANCE"),
         ]
         for code, label, pdm_code in standard_segments:
             seg_id = f"SEG-{uuid4().hex[:10].upper()}"
