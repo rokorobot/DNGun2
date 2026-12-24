@@ -11,7 +11,7 @@ from .radar import (
     RateLimiter,
     build_queries,
     build_watch_profile,
-    fetch_gdelt,
+    fetch_news,
     load_radar_rules,
     match_headline,
     parse_portfolio,
@@ -32,7 +32,7 @@ class RadarService:
     def __init__(
         self,
         session: Session,
-        fetch: Fetcher = fetch_gdelt,
+        fetch: Fetcher = fetch_news,
         limiter: RateLimiter | None = None,
     ):
         self.session = session

@@ -96,6 +96,21 @@ events:
   - {type: HIRING, label: Key hire, tier: 3, weight: 5,
      pattern: "\\b(hires|appoints|names .{0,30}(ceo|cmo|cto|head))\\b"}
 
+# News sources, tried in order until one answers. newsdata needs the
+# NEWSDATA_API_KEY environment variable and is skipped without it.
+news_sources: [gdelt, newsdata]
+
+# NewsData.io settings (free plan limits). Market and language codes map to
+# NewsData's lowercase codes; markets not listed use their code in lowercase.
+newsdata:
+  size: 10                # articles per request (free plan max 10)
+  max_query_chars: 100    # free plan query limit
+  max_hours: 48           # free plan sees only the last 48 hours
+  countries: {GB: gb}
+  languages: {english: en, german: de, czech: cs, slovak: sk, polish: pl, french: fr,
+              spanish: es, italian: it, dutch: nl, swedish: sv, danish: da,
+              norwegian: "no", finnish: fi, portuguese: pt}
+
 scoring:
   name_match: 60          # headline names a company called like the domain
   keyword_hit: 15         # per domain keyword in the headline

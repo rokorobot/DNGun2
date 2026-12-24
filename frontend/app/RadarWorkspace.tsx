@@ -129,7 +129,8 @@ export default function RadarWorkspace({ segments, onProspectCreated }: { segmen
       >
         {opportunities.length === 0 ? (
           <p className="text-sm text-[#74837c]">
-            No new opportunities. Import domains below, then scan. The radar looks at the last 7 days of news.
+            No new opportunities. Import domains below, then scan. The radar looks at the last 7 days of news
+            (48 hours when NewsData.io answers instead of GDELT).
           </p>
         ) : null}
         {opportunities.map((opp) => (
@@ -153,6 +154,16 @@ export default function RadarWorkspace({ segments, onProspectCreated }: { segmen
             segments={segments}
           />
         ))}
+        <p className="pt-1 text-xs text-[#74837c]">
+          News sources:{" "}
+          <a className="hover:text-[#00c8ff]" href="https://www.gdeltproject.org" rel="noreferrer" target="_blank">
+            The GDELT Project
+          </a>{" "}
+          ·{" "}
+          <a className="hover:text-[#00c8ff]" href="https://newsdata.io" rel="noreferrer" target="_blank">
+            Powered by NewsData.io API
+          </a>
+        </p>
       </Box>
 
       <div className="grid gap-3 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">

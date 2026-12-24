@@ -26,6 +26,24 @@ npm run dev
 The SQLite database is created at `data/dngun.sqlite3` (override with
 the `DNGUN_DB_PATH` environment variable).
 
+### Radar news sources
+
+The Opportunity Radar tries the news sources in `news_sources` in
+`backend/app/rules/radar.yaml`, in order:
+
+1. **GDELT**: free, no key. It often answers HTTP 429 (rate limited).
+   After a failure it is skipped for 10 minutes.
+2. **NewsData.io**: set `NEWSDATA_API_KEY` to a key from
+   [newsdata.io](https://newsdata.io). Without the key it is skipped. The
+   free plan gives 200 requests a day with 10 articles each, covers only the
+   last 48 hours, and delays articles by 12 hours, so scan daily. Its terms
+   require the "Powered by NewsData.io API" attribution shown on the Radar
+   page.
+
+```powershell
+setx NEWSDATA_API_KEY "your-key"   # Windows; then restart the backend
+```
+
 ## Tests
 
 ```sh
