@@ -30,6 +30,21 @@ No emails sent. The DNGun2 DB had only seed data (`example.com`), so it was not 
   where Sellbird looks (it reads ~6 menu-linked pages).
 - "Named on site" in `report.md` includes junk like "Motor Club / Roadside Service".
 
+## Re-run with Reoon verification
+
+Same 10 people at the 7 companies, checked with a Reoon key (~18 free checks used).
+
+- Sellbird checks **one** address per person (`first.last@` by default) and
+  stops. Result: 0 verified, 7 risky (catch-all domain), 3 invalid, 1 inconclusive.
+- For the 3 invalid founders, trying the next patterns found all 3 as
+  **verified** (`first@` twice, `flast@` once). `sellbird_pilot.py` now does this
+  retry automatically (`retry_patterns`).
+- Final, per company: **2 verified** (Clearcover, Kin), **4 risky/catch-all**
+  (Zego, Cuvva, Jerry, Openly), **1 inconclusive** (Hagerty, Microsoft 365;
+  Reoon can't tell, ZeroBounce is the recommended check there).
+- So 2/25 companies reached DNGun2's default `verified`-only bar.
+  Catch-all domains accept every address, so "risky" cannot be checked further.
+
 ## Verdict
 
 - Usable for startups and mid-size companies, as long as a verifier is added.
@@ -42,8 +57,8 @@ No emails sent. The DNGun2 DB had only seed data (`example.com`), so it was not 
 
 ## Next steps
 
-1. Add a Reoon key (600 free checks/month) and re-run to measure real verification.
-   Run it locally or anywhere port 25 is open, or rely on the API verifier.
+1. Decide whether `risky` (catch-all) contacts may be imported as low-confidence
+   contact paths. Most startup domains are catch-all.
 2. Send DNGun2 *every* named person, not only Sellbird's title matches, and let
    DNGun2's authority scoring rank them (it would have kept Admiral's EV lead).
 3. For enterprise, test Hunter domain search (`HUNTER_API_KEY`) on the same 10 companies.

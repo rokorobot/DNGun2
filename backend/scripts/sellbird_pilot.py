@@ -27,6 +27,7 @@ import httpx
 import sellbird.agents.scout as scout_mod
 from sellbird.agents.scout import Scout
 from sellbird.config import load_config, load_env
+from sellbird.integrations.email_finder import _status_from_verdict, generate_patterns, verify_reoon
 from sellbird.models.company import Company
 from sellbird.state import StateManager
 
@@ -42,13 +43,30 @@ DOMAIN_BUYER_TITLES = [
 ]
 
 
+async def retry_patterns(contact, domain, env, tries=4):
+    """Sellbird checks one address per person. When it is invalid, try the next
+    common patterns (first@, flast@, ...) with Reoon; keep the first that passes.
+    In the 2026-12-24 pilot this turned 3/3 invalid founders into verified."""
+    first, _, rest = contact["name"].partition(" ")
+    if not (env.reoon_api_key and first and rest):
+        return
+    for email in generate_patterns(first, rest.split()[-1], domain)[:tries]:
+        if email == contact["email"]:
+            continue
+        status = _status_from_verdict(await verify_reoon(email, env.reoon_api_key) or {})
+        if status in ("verified", "risky"):
+            contact["email"], contact["email_status"] = email, status
+            return
+
+
 async def enrich(rows, max_per_company, config_path):
     scout_mod.MAX_CONTACTS_PER_COMPANY = max_per_company
     config = load_config(config_path)
     config.icp.titles = DOMAIN_BUYER_TITLES
     state = StateManager()
     await state.init_db()
-    scout = Scout(brain=None, state=state, config=config, env=load_env())
+    env = load_env()
+    scout = Scout(brain=None, state=state, config=config, env=env)
 
     results = []
     for row in rows:
@@ -73,6 +91,9 @@ async def enrich(rows, max_per_company, config_path):
                 {"name": c.full_name(), "title": c.title, "email": c.email,
                  "email_status": c.email_status, "source_url": c.source_url}
                 for c in contacts]
+            for c in entry["contacts"]:
+                if is_person(c) and c["email_status"] == "invalid":
+                    await retry_patterns(c, domain, env)
         except Exception as e:  # one bad site must not stop the pilot
             entry["error"] = f"{type(e).__name__}: {e}"[:300]
         entry["seconds"] = round(time.monotonic() - started, 1)
