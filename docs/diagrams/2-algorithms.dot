@@ -25,7 +25,7 @@ digraph G {
   auth [label=<
 <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" BGCOLOR="#faf5ff" COLOR="#a855f7" STYLE="rounded">
 <TR><TD BGCOLOR="#f3e8ff" ALIGN="LEFT"><B>③ Decision-maker authority</B> · authority_engine.py</TD></TR>
-<TR><TD ALIGN="LEFT">role title → first whole-word rule match in authority_rules.yaml</TD></TR>
+<TR><TD ALIGN="LEFT">role title → strongest whole-word rule match in authority_rules.yaml; founder = +15 bonus on a function</TD></TR>
 <TR><TD ALIGN="LEFT">e.g. Founder 95 · CEO 90 · CMO 75 · BizDev 65</TD></TR>
 <TR><TD ALIGN="LEFT">no match 20 · empty role 10</TD></TR>
 </TABLE>>];

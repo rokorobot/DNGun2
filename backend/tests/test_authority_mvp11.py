@@ -53,6 +53,35 @@ def test_authority_scoring_whole_word_matches():
         assert score == expected_score, f"{role!r} scored {score}, expected {expected_score}"
 
 
+def test_authority_scoring_founder_is_a_status_not_a_function():
+    """Titles seen in the 2026-12-24 Sellbird pilot. Founder alone is top
+    authority; next to a function, the function decides plus a founder bonus.
+    Multi-role titles take their strongest role, not the first rule in the file."""
+    engine = AuthorityScoringEngine()
+
+    expected = {
+        "Co-Founder and CTO": 45,  # CTO 30 + founder bonus 15
+        "Co-Founder and VP of Operations": 70,  # operations 55 + 15
+        "Co-Founder and Chief Executive Officer": 95,  # 90 + 15, capped at 95
+        "President and CFO": 85,  # strongest role wins
+        "Founding partner": 95,
+        "Chief Finance Officer": 45,
+        "Chief Marketing Officer": 75,
+    }
+    for role, expected_score in expected.items():
+        score, _ = engine.calculate(role)
+        assert score == expected_score, f"{role!r} scored {score}, expected {expected_score}"
+
+    score, rationale = engine.calculate("Co-Founder and CTO")
+    assert "Founder status adds influence (+15)" in rationale
+
+
+def test_authority_scoring_vice_president_is_not_president():
+    engine = AuthorityScoringEngine()
+    assert engine.calculate("Vice President of Marketing")[0] == 75
+    assert engine.calculate("Vice President, Partnerships")[0] == 20
+
+
 def test_authority_scoring_rejects_embedded_keyword_matches():
     engine = AuthorityScoringEngine()
 
