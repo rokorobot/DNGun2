@@ -58,7 +58,12 @@ def test_queries_follow_market_country_and_language():
     assert "sourcecountry:germany" in queries[0]["query"]
     assert "finanzierung" in queries[0]["query"]  # German event words added
     assert "raises" in queries[0]["query"]  # English always included
-    assert "sourcecountry" not in build_queries(build_watch_profile("robotstore.app"))[0]["query"]
+    robot = build_queries(build_watch_profile("robotstore.app"))[0]["query"]
+    assert "sourcecountry" not in robot
+    assert robot.startswith("(robotstore OR robot) (")  # generic "store" is not searched
+    assert robot.keywords == ["robotstore", "robot"]
+    only_generic = build_queries({"keywords": ["store", "shop"], "markets": ["GLOBAL"]})[0]["query"]
+    assert only_generic.keywords == ["store"]  # never an empty search
     single = build_queries({"keywords": ["stockexchange"], "markets": ["GLOBAL"]})[0]["query"]
     assert single.startswith("stockexchange (")  # one term: no parentheses (GDELT rejects them)
 
@@ -71,6 +76,16 @@ def test_queries_follow_market_country_and_language():
         ("Exclusive: Italian robotics startup Mosaico raises €7.5m - Sifted", ("KEYWORD", "FUNDING", "Mosaico")),
         ("Robotics stocks fall on tariff fears", None),  # topical, no company event
         ("Amazon launches new store format", None),  # weak single keyword
+        # Live NewsData.io scan, 2026-12-25: real robotics funding news ...
+        ("LionsBot raises $84.4 million to expand cleaning robot range", ("KEYWORD", "FUNDING", "LionsBot")),
+        ("Physical Intelligence Raises $1.5 Billion for a Robot Brain", ("KEYWORD", "FUNDING", "Physical Intelligence")),
+        ("Robotics startup Acme secures Series A to scale", ("KEYWORD", "FUNDING", "Acme")),
+        # ... and junk that "store" + a loose "raises"/"funding" used to let through.
+        ("Oglesby Raises Ambulance Fees, Sets Tax Rate, Plans Sidewalk to New Grocery Store", None),
+        ("Jon Henry General Store adjusts SNAP discount schedule amid funding cuts", None),
+        ("Trump Truth Store Owner Says She Has 'Very Little Money Left' as Fundraiser to Help Pay Rent Nets $20,000", None),
+        ("Corner store raises $2M to open more locations", None),  # generic keyword alone
+        ("Robot parts store raises $5M", ("KEYWORD", "FUNDING", "Robot parts store")),  # generic next to a specific keyword
     ],
 )
 def test_headline_matching(title, expected):

@@ -83,8 +83,11 @@ event_terms:
 
 # Event detection on the headline (case-insensitive regex), first match wins.
 events:
+  # A verb like "raises" counts only with money ("raises $84.4M", "€7.5m") or
+  # a round word ("raises seed", "secures Series A"): "Raises Ambulance Fees"
+  # and "funding cuts" are not funding rounds.
   - {type: FUNDING, label: Funding round, tier: 1, weight: 25,
-     pattern: "\\b(raises?|raised|secures?|closes?|lands?|bags?|nets?|funding|seed round|series [a-e]|pre-seed|finanzierung|investice|financement|financiación|finanziamento|financiering)\\b"}
+     pattern: "\\b(?:(?:raises?|raised|raising|secures?|secured|closes?|closed|lands?|landed|bags?|bagged|nets?|netted|grabs?)\\b[^.;|]{0,40}?(?:(?:us)?[$€£¥]\\s?\\d|\\b\\d+(?:[.,]\\d+)?\\s?(?:k|m|mn|million|bn|billion|mio|mrd|crore)\\b)|(?:raises?|raised|secures?|secured|closes?|closed|lands?|landed)\\s+(?:a |an |its |their |new )?(?:pre-seed|seed|series [a-e]|funding|round)\\b|seed round|series [a-e]\\b|pre-seed|funding round|funding talks|financing round|finanzierung|investice|financement|financiación|finanziamento|financiering)"}
   - {type: NEW_COMPANY, label: New company, tier: 1, weight: 20,
      pattern: "\\b(founded|launches new startup|new startup|emerges from stealth|out of stealth|gründet|zakládá)\\b"}
   - {type: REBRAND, label: Rebrand, tier: 1, weight: 20,
@@ -176,6 +179,14 @@ vocabulary_extra: [
   plants, garden, flower, flowers, legal, lawyer, lawyers, law, court, contract,
   contracts, notary, government, civic, vote, city, cities, urban, smartcity
 ]
+
+# Keywords too common to identify a buyer on their own ("store" in "Jewellery
+# Store", "Grocery Store"). A headline needs another, specific domain keyword
+# (or the domain name) besides these; with one they still add points.
+generic_keywords: [store, stores, shop, shops, market, markets, app, apps, hub, online,
+  group, world, global, home, house, center, centre, network, services, solutions,
+  systems, company, city, direct, express, live, life, plus, pro, now, today, net,
+  web, media, digital, tech, news, deals, club, place, point, zone, link, base]
 
 # Words that help split names but are too generic to search on.
 weak_words: [best, top, first, free, easy, quick, simple, open, true, real, one, pro,
