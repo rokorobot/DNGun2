@@ -342,7 +342,10 @@ async def enrich(rows, max_per_company, config_path, hunter_key="", hunter_limit
                 for c in [c for c in entry["contacts"] if is_person(c) and c["email_status"] == "invalid"][:hunter_limit]:
                     await hunter_find_email(c, domain, hunter_key, env)
             # Blocked site (bot check) or nobody named: ask Hunter instead.
-            if hunter_key and not any(is_person(c) for c in entry["contacts"]):
+            # Also when people are named but none has a working address
+            # (RoboStore: CEO named, every guessed address invalid).
+            reachable = [c for c in entry["contacts"] if is_person(c) and c["email_status"] in ("verified", "risky")]
+            if hunter_key and not reachable:
                 found = await hunter_people(domain, hunter_key, hunter_limit, env)
                 entry["contacts"] = found + entry["contacts"]
                 entry["hunter"] = len(found)
