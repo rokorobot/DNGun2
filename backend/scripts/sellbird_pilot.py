@@ -9,6 +9,10 @@ a JSON + Markdown report. It never sends email.
     SELLBIRD_HOME=/tmp/sb/home /tmp/sb/venv/bin/python backend/scripts/sellbird_pilot.py \
         backend/sample_data/sellbird_pilot_companies.csv --out /tmp/sb/pilot
 
+Sites that block Sellbird or name nobody fall back to Hunter.io domain
+search when HUNTER_API_KEY is set (executive/senior people only, at most
+--hunter-limit per company, one Hunter credit each).
+
 With --dngun-url, rows whose CSV has a prospect_id are posted to DNGun2 as
 decision makers (+ EMAIL contact paths). `verified` and `risky` (catch-all
 domain: the server accepts any address, so it can't be proven) are posted by
@@ -21,6 +25,7 @@ import argparse
 import asyncio
 import csv
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -70,7 +75,43 @@ async def retry_patterns(contact, domain, env, tries=4):
             return
 
 
-async def enrich(rows, max_per_company, config_path):
+HUNTER_URL = "https://api.hunter.io/v2/domain-search"
+# Hunter's verification verdict -> our email status. "unknown" is checked
+# with Reoon when a Reoon key is set.
+HUNTER_STATUS = {"valid": "verified", "accept_all": "risky", "invalid": "invalid"}
+
+
+async def hunter_people(domain, api_key, limit, env, transport=None):
+    """Named people Hunter has on file for a domain, for sites that block
+    Sellbird or name nobody. Asks only for executive/senior people in
+    executive, management, marketing and sales roles: Hunter charges one
+    credit per email returned (free plan: 50 a month)."""
+    params = {"domain": domain, "limit": limit, "type": "personal",
+              "seniority": "executive,senior",
+              "department": "executive,management,marketing,sales"}
+    async with httpx.AsyncClient(timeout=30, transport=transport) as client:
+        response = await client.get(HUNTER_URL, params=params, headers={"X-API-KEY": api_key})
+    if response.status_code != 200:
+        detail = response.text[:200].replace(api_key, "***")
+        raise RuntimeError(f"Hunter HTTP {response.status_code}: {detail}")
+    contacts = []
+    for item in (response.json().get("data") or {}).get("emails") or []:
+        name = f"{item.get('first_name') or ''} {item.get('last_name') or ''}".strip()
+        email = (item.get("value") or "").lower()
+        if not (name and email):
+            continue
+        status = HUNTER_STATUS.get((item.get("verification") or {}).get("status"), "guess")
+        if status == "guess" and getattr(env, "reoon_api_key", ""):
+            status = _status_from_verdict(await verify_reoon(email, env.reoon_api_key) or {}) or "guess"
+        if status == "invalid":
+            continue
+        contacts.append({"name": name, "title": item.get("position") or "", "email": email,
+                         "email_status": status, "source": "HUNTER",
+                         "source_url": f"https://hunter.io (confidence {item.get('confidence')})"})
+    return contacts
+
+
+async def enrich(rows, max_per_company, config_path, hunter_key="", hunter_limit=5):
     scout_mod.MAX_CONTACTS_PER_COMPANY = max_per_company
     config = load_config(config_path)
     config.icp.titles = DOMAIN_BUYER_TITLES
@@ -105,11 +146,16 @@ async def enrich(rows, max_per_company, config_path):
             for c in entry["contacts"]:
                 if is_person(c) and c["email_status"] == "invalid":
                     await retry_patterns(c, domain, env)
+            # Blocked site (bot check) or nobody named: ask Hunter instead.
+            if hunter_key and not any(is_person(c) for c in entry["contacts"]):
+                found = await hunter_people(domain, hunter_key, hunter_limit, env)
+                entry["contacts"] = found + entry["contacts"]
+                entry["hunter"] = len(found)
         except Exception as e:  # one bad site must not stop the pilot
             entry["error"] = f"{type(e).__name__}: {e}"[:300]
         entry["seconds"] = round(time.monotonic() - started, 1)
         named = [c for c in entry["contacts"] if is_person(c)]
-        print(f"{domain:28} on_site={len(entry['people_on_site']):3} buyers={len(named)} "
+        print(f"{domain:28} on_site={len(entry['people_on_site']):3} hunter={entry.get('hunter', '-')} buyers={len(named)} "
               f"emails={[c['email_status'] for c in named]} {entry['error']}", flush=True)
         results.append(entry)
     return results
@@ -164,11 +210,11 @@ def post_to_dngun(results, base_url, allowed):
                     continue
                 dm = client.post(f"/prospects/{r['prospect_id']}/decision-makers", json={
                     "name": c["name"], "role": c["title"] or "Unknown",
-                    "email": c["email"] or None, "entry_source": "SELLBIRD"})
+                    "email": c["email"] or None, "entry_source": c.get("source", "SELLBIRD")})
                 dm.raise_for_status()
                 if c["email"]:
                     client.post(f"/decision-makers/{dm.json()['id']}/contact-paths", json={
-                        "type": "EMAIL", "value": c["email"], "source": "SELLBIRD",
+                        "type": "EMAIL", "value": c["email"], "source": c.get("source", "SELLBIRD"),
                         "confidence": CONFIDENCE[c["email_status"]],
                         "verified": c["email_status"] == "verified"}).raise_for_status()
                 posted += 1
@@ -182,13 +228,19 @@ def main():
     p.add_argument("--max-per-company", type=int, default=5)
     p.add_argument("--config", default=None, help="sellbird.yaml (default: Sellbird's own)")
     p.add_argument("--dngun-url", default="", help="e.g. http://127.0.0.1:8000")
+    p.add_argument("--hunter-limit", type=int, default=5,
+                   help="max people per company from Hunter (1 credit each); needs HUNTER_API_KEY")
     p.add_argument("--allow-status", default="verified,risky",
                    help="comma list of email statuses to post (default: verified,risky)")
     args = p.parse_args()
 
     with open(args.csv, newline="", encoding="utf-8") as f:
         rows = [{"tier": "", "prospect_id": "", **r} for r in csv.DictReader(f) if r.get("domain")]
-    results = asyncio.run(enrich(rows, args.max_per_company, args.config))
+    # Taken from the environment so Sellbird can't see it: Sellbird would spend
+    # Hunter credits on pattern guesses for every company. Only the fallback
+    # for sites with nobody named uses it.
+    hunter_key = os.environ.pop("HUNTER_API_KEY", "").strip()
+    results = asyncio.run(enrich(rows, args.max_per_company, args.config, hunter_key, args.hunter_limit))
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
