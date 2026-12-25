@@ -62,4 +62,10 @@ path is needed for company-specific reasoning.
 3. ~~Duplicate RobotStore.app offers~~: `O-086DC810E4` and `O-6B597E8B96` deleted
    (identical profiles, no hypotheses), `O-AFE5AC81A0` kept. `POST /offers` now
    rejects a second domain offer with the same name (409).
-4. GDELT access: the radar needs another news source or a retry schedule.
+4. ~~GDELT access~~: NewsData.io fallback added (PR #5). On 2026-12-25 the matcher
+   was tightened: "raises"/"funding" count as funding only with money or a round
+   word, and generic keywords (`generic_keywords` in radar.yaml, e.g. "store")
+   are neither searched nor enough for a match. On the same 10 live headlines:
+   9 opportunities (6 junk) before, 3 real ones after.
+5. Radar company-name guesses are weak ("None", or "Witness Exceptional Growth…
+   LimX Dynamics"). The operator edits the name on accept.

@@ -226,7 +226,11 @@ class NewsQuery(str):
 def build_queries(profile: dict, rules: dict | None = None) -> list[dict]:
     """One GDELT query per market: (keywords) (event terms) + source filters."""
     rules = rules or load_radar_rules()
-    keyword_part = _any_of(profile["keywords"])
+    # Generic keywords ("store") flood the results; they can't make a match on
+    # their own anyway. Search on the specific ones, keeping at least one.
+    generic = set(rules.get("generic_keywords", []))
+    search_keywords = [k for k in profile["keywords"] if k not in generic] or profile["keywords"][:1]
+    keyword_part = _any_of(search_keywords)
     queries = []
     for market in profile["markets"]:
         info = rules["markets"][market]
@@ -242,7 +246,7 @@ def build_queries(profile: dict, rules: dict | None = None) -> list[dict]:
         text = f"{keyword_part} {event_part}{country_part}"
         queries.append({
             "market": market,
-            "query": NewsQuery(text, keywords=profile["keywords"], market=market, language=language, terms=terms),
+            "query": NewsQuery(text, keywords=search_keywords, market=market, language=language, terms=terms),
         })
     return queries
 
@@ -489,6 +493,9 @@ def match_headline(title: str, domain: str, profile: dict, rules: dict | None = 
         k for k in profile["keywords"]
         if k != compact_stem and any(t == k or (len(k) >= 4 and t.startswith(k)) for t in tokens)
     ]
+    generic = set(rules.get("generic_keywords", []))
+    if keyword_hits and all(k in generic for k in keyword_hits):
+        return None  # only common words like "store": not evidence of a buyer
     if keyword_hits:
         points = min(len(keyword_hits) * scoring["keyword_hit"], scoring["keyword_cap"])
         score += points
