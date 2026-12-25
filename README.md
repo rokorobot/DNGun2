@@ -36,7 +36,9 @@ The Opportunity Radar tries the news sources in `news_sources` in
 2. **NewsData.io**: set `NEWSDATA_API_KEY` to a key from
    [newsdata.io](https://newsdata.io). Without the key it is skipped. The
    free plan gives 200 requests a day with 10 articles each, covers only the
-   last 48 hours, and delays articles by 12 hours, so scan daily. Its terms
+   last 48 hours, and delays articles by 12 hours, so scan daily. The radar
+   searches headlines only (`q_in_title`), with domain keywords AND event
+   words, within the free plan's 100-character limit. Its terms
    require the "Powered by NewsData.io API" attribution shown on the Radar
    page.
 

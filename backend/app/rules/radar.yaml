@@ -105,7 +105,8 @@ news_sources: [gdelt, newsdata]
 newsdata:
   size: 10                # articles per request (free plan max 10)
   max_query_chars: 100    # free plan query limit
-  max_hours: 48           # free plan sees only the last 48 hours
+  use_timeframe: false    # free plan answers 403 to `timeframe`; paid plans: true
+  max_hours: 48           # timeframe cap when use_timeframe is on
   countries: {GB: gb}
   languages: {english: en, german: de, czech: cs, slovak: sk, polish: pl, french: fr,
               spanish: es, italian: it, dutch: nl, swedish: sv, danish: da,

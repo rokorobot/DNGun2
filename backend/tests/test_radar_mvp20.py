@@ -277,9 +277,15 @@ def test_failed_source_is_skipped_for_the_rest_of_a_scan(fresh_sources):
 
 
 def test_newsdata_query_fits_free_plan_limit():
-    keywords = ["robotstore", "robot", "store"] + [f"keyword{i}" for i in range(20)]
-    q = radar_mod._newsdata_q(keywords, 100)
-    assert len(q) <= 100 and q.startswith("robotstore OR robot OR store")
+    terms = ["raises", "funding", "seed", "series a", "launches", "startup", "founded", "rebrand", "acquires"]
+    q = radar_mod._newsdata_q(["robotstore", "robot", "store"], terms, 100)
+    assert len(q) <= 100
+    assert q.startswith("(robotstore OR robot OR store) AND (raises OR funding OR seed")
+    assert '"series a"' in q  # phrases stay quoted
+
+    many = radar_mod._newsdata_q([f"keyword{i}" for i in range(20)], terms, 100)
+    assert len(many) <= 100 and many.startswith("(keyword0 OR")
+    assert radar_mod._newsdata_q(["stockexchange"], [], 100) == "stockexchange"
 
 
 def test_fetch_newsdata_builds_request_and_parses_results(fresh_sources):
@@ -315,8 +321,9 @@ def test_fetch_newsdata_builds_request_and_parses_results(fresh_sources):
                          "source_domain": "news.example", "source_country": "united kingdom",
                          "language": "english", "published_at": "2026-12-24T10:00:00Z"}]
     params = dict(p.split("=", 1) for p in seen["url"].split("?", 1)[1].split("&"))
-    assert params["q"] == "robotstore+OR+robot" and params["country"] == "gb" and params["language"] == "en"
-    assert params["size"] == "10" and params["timeframe"] == "48"  # free-plan caps
+    assert params["q_in_title"].startswith("%28robotstore+OR+robot%29+AND+%28raises")
+    assert params["country"] == "gb" and params["language"] == "en"
+    assert params["size"] == "10" and "timeframe" not in params  # free plan: 403 on timeframe
 
 
 def test_fetch_newsdata_hides_the_api_key_in_errors(fresh_sources):

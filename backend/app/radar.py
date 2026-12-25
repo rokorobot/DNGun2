@@ -214,9 +214,10 @@ class NewsQuery(str):
     """A GDELT query string that also carries its parts, so other news sources
     can build their own query. Still a plain str for GDELT and test fakes."""
 
-    def __new__(cls, text: str, *, keywords: list[str], market: str, language: str):
+    def __new__(cls, text: str, *, keywords: list[str], market: str, language: str, terms: list[str] = ()):
         query = super().__new__(cls, text)
         query.keywords = list(keywords)
+        query.terms = list(terms)
         query.market = market
         query.language = language
         return query
@@ -241,7 +242,7 @@ def build_queries(profile: dict, rules: dict | None = None) -> list[dict]:
         text = f"{keyword_part} {event_part}{country_part}"
         queries.append({
             "market": market,
-            "query": NewsQuery(text, keywords=profile["keywords"], market=market, language=language),
+            "query": NewsQuery(text, keywords=profile["keywords"], market=market, language=language, terms=terms),
         })
     return queries
 
@@ -290,9 +291,10 @@ def fetch_gdelt(query: str, *, timespan: str, max_records: int) -> list[dict]:
 
 
 def fetch_newsdata(query: str, *, timespan: str, max_records: int, rules: dict | None = None) -> list[dict]:
-    """NewsData.io search on the domain keywords only. The free plan caps
-    queries at 100 characters, so event words are left out: match_headline
-    already drops headlines without a company event."""
+    """NewsData.io headline search: (domain keywords) AND (event words), cut to
+    the free plan's 100 characters. Headlines only (`q_in_title`), because
+    match_headline scores headlines; a body-text search fills the 10 result
+    slots with articles that merely mention "store" somewhere."""
     api_key = os.environ.get(NEWSDATA_KEY_ENV, "").strip()
     if not api_key:
         raise RuntimeError(f"NewsData.io: {NEWSDATA_KEY_ENV} is not set")
@@ -301,10 +303,12 @@ def fetch_newsdata(query: str, *, timespan: str, max_records: int, rules: dict |
     keywords = getattr(query, "keywords", None) or [str(query)]
     params = {
         "apikey": api_key,
-        "q": _newsdata_q(keywords, int(settings.get("max_query_chars", 100))),
+        "q_in_title": _newsdata_q(keywords, getattr(query, "terms", []), int(settings.get("max_query_chars", 100))),
         "size": min(max_records, int(settings.get("size", 10))),
-        "timeframe": min(_timespan_hours(timespan), int(settings.get("max_hours", 48))),
     }
+    # The free plan rejects `timeframe` (403) and returns the last 48 hours anyway.
+    if settings.get("use_timeframe"):
+        params["timeframe"] = min(_timespan_hours(timespan), int(settings.get("max_hours", 48)))
     market = getattr(query, "market", GENERIC_TLD_MARKET)
     if market != GENERIC_TLD_MARKET:
         params["country"] = settings.get("countries", {}).get(market, market.lower())
@@ -340,12 +344,26 @@ def fetch_newsdata(query: str, *, timespan: str, max_records: int, rules: dict |
     ]
 
 
-def _newsdata_q(keywords: list[str], limit: int) -> str:
-    """Keywords OR'd together, dropping the last ones until the query fits."""
-    terms = [_quote(k) for k in keywords]
-    while len(terms) > 1 and len(" OR ".join(terms)) > limit:
-        terms.pop()
-    return " OR ".join(terms)[:limit]
+def _newsdata_q(keywords: list[str], terms: list[str], limit: int) -> str:
+    """`(k1 OR k2) AND (t1 OR t2 ...)` within `limit` characters. Keywords come
+    first (trailing ones dropped if needed); then as many event words as fit.
+    Without room for one event word, the keywords are sent alone."""
+
+    def group(items: list[str]) -> str:
+        quoted = [_quote(item) for item in items]
+        return quoted[0] if len(quoted) == 1 else "(" + " OR ".join(quoted) + ")"
+
+    kept = list(keywords)
+    while len(kept) > 1 and len(group(kept)) > limit:
+        kept.pop()
+    query = group(kept)[:limit]
+    events: list[str] = []
+    for term in terms:
+        candidate = f"{query} AND {group(events + [term])}"
+        if len(candidate) > limit:
+            break
+        events.append(term)
+    return f"{query} AND {group(events)}" if events else query
 
 
 def _timespan_hours(timespan: str) -> int:
