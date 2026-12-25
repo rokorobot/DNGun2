@@ -68,6 +68,8 @@ def test_authority_scoring_founder_is_a_status_not_a_function():
         "Chief Finance Officer": 45,
         "Chief Marketing Officer": 75,
         "Chief Business Officer": 65,  # RobotStore.app run: Humanoid's CBO scored 20
+        "Head of Sales": 65,  # RoboStore's head of sales scored 20
+        "Sales Specialist": 20,  # not a leader
         "Chief Growth & Revenue Officer": 75,  # growth wins over revenue (65)
     }
     for role, expected_score in expected.items():

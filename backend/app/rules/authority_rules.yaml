@@ -22,7 +22,7 @@ authority_rules:
   - role_keywords: ["growth", "head of growth"]
     score: 75
     acquisition_rationale: "Growth leaders drive user acquisition paths and category landing domains."
-  - role_keywords: ["business development", "bizdev", "bd director", "chief business officer", "chief commercial officer", "chief revenue officer"]
+  - role_keywords: ["business development", "bizdev", "bd director", "chief business officer", "chief commercial officer", "chief revenue officer", "head of sales", "vp sales", "vp of sales", "sales director", "director of sales", "chief sales officer"]
     score: 65
     acquisition_rationale: "BizDev leaders explore brand alliances and domain positioning strategies."
   - role_keywords: ["coo", "chief operating officer", "vp operations", "vp of operations", "head of operations"]
