@@ -9,7 +9,10 @@ a JSON + Markdown report. It never sends email.
     SELLBIRD_HOME=/tmp/sb/home /tmp/sb/venv/bin/python backend/scripts/sellbird_pilot.py \
         backend/sample_data/sellbird_pilot_companies.csv --out /tmp/sb/pilot
 
-Sites that block Sellbird or name nobody fall back to Hunter.io domain
+Sites where Sellbird names nobody are read again in a real browser
+(headless Chromium, robots.txt respected, no stealth; --no-browser to skip),
+which gets past JavaScript checks a normal browser passes. Still nobody:
+fall back to Hunter.io domain
 search when HUNTER_API_KEY is set (executive/senior people only, at most
 --hunter-limit per company, one Hunter credit each).
 
@@ -24,16 +27,21 @@ every send still needs a person's approval.
 import argparse
 import asyncio
 import csv
+import html as html_lib
 import json
 import os
+import random
+import re
 import sys
 import time
+import urllib.robotparser
 from pathlib import Path
 
 import httpx
 
 import sellbird.agents.scout as scout_mod
-from sellbird.agents.scout import Scout
+from sellbird.agents.scout import FALLBACK_SITE_PATHS, MAX_SITE_PAGES, Scout
+from sellbird.collectors import people as people_mod
 from sellbird.config import load_config, load_env
 from sellbird.integrations.email_finder import _status_from_verdict, generate_patterns, verify_reoon
 from sellbird.models.company import Company
@@ -75,6 +83,139 @@ async def retry_patterns(contact, domain, env, tries=4):
             return
 
 
+# --- Real-browser read, for sites whose JavaScript check stops plain HTTP ----
+#
+# Many "Just a moment... / Verifying your connection" pages are JavaScript
+# checks that any normal browser passes by itself; Sellbird fetches without
+# JavaScript, so it never gets past them. This opens the site in headless
+# Chromium as-is: honest user agent, no stealth plugins, no CAPTCHA solving,
+# robots.txt respected for every page, a pause between pages. If the check is
+# still there after a wait, or robots.txt says no, the site is left alone and
+# Hunter is asked instead. Needs: python -m playwright install chromium
+
+CHALLENGE_TITLES = ("just a moment", "verifying your connection", "attention required",
+                    "checking your browser", "access denied")
+BROWSER_AGENT = "DNGunConnector"  # robots.txt rules for this name, else for "*"
+
+
+class BrowserReader:
+    def __init__(self):
+        self._playwright = None
+        self._browser = None
+        self._robots: dict[str, urllib.robotparser.RobotFileParser] = {}
+
+    async def _page(self):
+        if self._browser is None:
+            from playwright.async_api import async_playwright  # optional dependency
+            self._playwright = await async_playwright().start()
+            self._browser = await self._playwright.chromium.launch()
+        return await self._browser.new_page()
+
+    async def close(self):
+        if self._browser is not None:
+            await self._browser.close()
+            await self._playwright.stop()
+
+    def allowed(self, url: str) -> bool:
+        host = httpx.URL(url).host
+        if host not in self._robots:
+            robots = urllib.robotparser.RobotFileParser(f"https://{host}/robots.txt")
+            try:
+                robots.read()  # 404 -> everything allowed; 401/403 -> nothing
+            except Exception:
+                robots.disallow_all = True  # can't tell: stay out
+            self._robots[host] = robots
+        return self._robots[host].can_fetch(BROWSER_AGENT, url)
+
+    @staticmethod
+    async def _settle(page, seconds: int = 20) -> bool:
+        """Wait for a JavaScript check to finish. False if it never did."""
+        for _ in range(seconds):
+            title = (await page.title()).lower()
+            if not any(t in title for t in CHALLENGE_TITLES):
+                return True
+            await page.wait_for_timeout(1000)
+        return False
+
+    async def read_site(self, domain: str) -> tuple[dict | None, str]:
+        """Sellbird's site dict ({"base", "pages", ...}) read in a real browser,
+        or (None, reason)."""
+        base = f"https://{domain}"
+        if not self.allowed(base + "/"):
+            return None, "robots.txt disallows"
+        page = await self._page()
+        try:
+            await page.goto(base, wait_until="domcontentloaded", timeout=30000)
+            if not await self._settle(page):
+                return None, "check not passed by a normal browser"
+            await page.wait_for_timeout(1500)  # let the menu render
+            home_url, home_html = page.url, await page.content()
+            host = httpx.URL(home_url).host
+            pages = [(home_url, home_html)]
+            links = people_mod.menu_links(home_html, home_url, limit=MAX_SITE_PAGES - 1)
+            if len(links) < 2:
+                links += [f"https://{host}{path}" for path in FALLBACK_SITE_PATHS]
+            seen = {people_mod._norm_url(home_url)}
+            for url in links:
+                if len(pages) >= MAX_SITE_PAGES:
+                    break
+                if people_mod._norm_url(url) in seen or not self.allowed(url):
+                    continue
+                seen.add(people_mod._norm_url(url))
+                await page.wait_for_timeout(random.randint(2000, 4000))  # human pace
+                try:
+                    response = await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                except Exception:
+                    continue
+                if response is None or response.status >= 400 or not await self._settle(page, 10):
+                    continue
+                await page.wait_for_timeout(1000)
+                if httpx.URL(page.url).host != host:
+                    continue
+                pages.append((page.url, await page.content()))
+            return {"base": f"https://{host}", "pages": pages, "tried": seen,
+                    "challenged": False, "fetches": len(pages)}, f"{len(pages)} page(s)"
+        except Exception as error:
+            return None, f"browser error: {type(error).__name__}"
+        finally:
+            await page.close()
+
+
+# --- "CEO Ted Haggerty" mentions -------------------------------------------
+#
+# Shops and distributors rarely have a team page, but their news teasers and
+# press posts say "CEO Ted Haggerty and ..." or "Ted Haggerty, CEO". Sellbird
+# reads team cards and "led by President X" sentences, not these.
+
+_ROLE = (r"(?:Co-?Founder|Founder|CEO|CMO|COO|CTO|CFO|CRO|President|Managing Director|"
+         r"Chief [A-Z][a-z]+(?: [A-Z][a-z]+)? Officer|Head of [A-Z][a-z]+|VP of [A-Z][a-z]+)")
+_NAME = r"([A-Z][a-z'’-]+ [A-Z][a-z'’-]+(?: [A-Z][a-z'’-]+)?)"
+_ROLE_THEN_NAME = re.compile(rf"\b({_ROLE})(?: and (?:{_ROLE}))?,? {_NAME}")
+_NAME_THEN_ROLE = re.compile(rf"{_NAME}, (?:the |our |its )?({_ROLE})\b")
+
+
+def role_mentions(pages, domain):
+    """People named next to a role in page text: [{first_name, last_name, title, url}]."""
+    found = {}
+    for url, html in pages:
+        text = re.sub(r"(?is)<(script|style|noscript)\b.*?</\1>", " ", html)
+        text = re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", text)))
+        pairs = [(m.group(1), m.group(2)) for m in _ROLE_THEN_NAME.finditer(text)]
+        pairs += [(m.group(2), m.group(1)) for m in _NAME_THEN_ROLE.finditer(text)]
+        for title, name in pairs:
+            # "Ted Haggerty And" or "Humanoid KOID" fail Sellbird's own name check.
+            words = name.split()
+            for n in (len(words), 2):
+                parts = people_mod.split_person_name(" ".join(words[:n]))
+                if parts and not people_mod.names_business(" ".join(words[:n]), domain):
+                    break
+            else:
+                continue
+            key = " ".join(parts).lower()
+            found.setdefault(key, {"first_name": parts[0], "last_name": parts[1], "title": title, "url": url})
+    return list(found.values())
+
+
 HUNTER_URL = "https://api.hunter.io/v2/domain-search"
 # Hunter's verification verdict -> our email status. "unknown" is checked
 # with Reoon when a Reoon key is set.
@@ -111,7 +252,45 @@ async def hunter_people(domain, api_key, limit, env, transport=None):
     return contacts
 
 
-async def enrich(rows, max_per_company, config_path, hunter_key="", hunter_limit=5):
+async def _sellbird_pass(scout, state, row, domain, company_id, env):
+    members = await scout._scrape_team_page(domain)
+    people = [{"name": f"{m.get('first_name', '')} {m.get('last_name', '')}".strip(),
+               "title": m.get("title", ""), "url": m.get("evidence_url", "")} for m in members]
+    contacts = await scout._contacts_from_company(
+        company_id=company_id, domain=domain, company_name=row["company_name"],
+        industry="", source="dngun2_pilot")
+    contacts = [{"name": c.full_name(), "title": c.title, "email": c.email,
+                 "email_status": c.email_status, "source_url": c.source_url} for c in contacts]
+    for c in contacts:
+        if is_person(c) and c["email_status"] == "invalid":
+            await retry_patterns(c, domain, env)
+    return people, contacts
+
+
+async def hunter_find_email(contact, domain, api_key, env, transport=None):
+    """Hunter Email Finder for one named person whose guessed addresses all
+    failed (1 credit). Updates the contact in place when Hunter has one."""
+    first, _, rest = contact["name"].partition(" ")
+    params = {"domain": domain, "first_name": first, "last_name": rest.split()[-1] if rest else ""}
+    async with httpx.AsyncClient(timeout=30, transport=transport) as client:
+        response = await client.get("https://api.hunter.io/v2/email-finder", params=params,
+                                    headers={"X-API-KEY": api_key})
+    if response.status_code == 404:
+        return  # Hunter has no address for this person
+    if response.status_code != 200:
+        raise RuntimeError(f"Hunter HTTP {response.status_code}: {response.text[:200].replace(api_key, '***')}")
+    data = response.json().get("data") or {}
+    email = (data.get("email") or "").lower()
+    if not email:
+        return
+    status = HUNTER_STATUS.get((data.get("verification") or {}).get("status"), "guess")
+    if status == "guess" and getattr(env, "reoon_api_key", ""):
+        status = _status_from_verdict(await verify_reoon(email, env.reoon_api_key) or {}) or "guess"
+    if status != "invalid":
+        contact.update(email=email, email_status=status, source="HUNTER")
+
+
+async def enrich(rows, max_per_company, config_path, hunter_key="", hunter_limit=5, browser=None):
     scout_mod.MAX_CONTACTS_PER_COMPANY = max_per_company
     config = load_config(config_path)
     config.icp.titles = DOMAIN_BUYER_TITLES
@@ -131,21 +310,37 @@ async def enrich(rows, max_per_company, config_path, hunter_key="", hunter_limit
                 source="dngun2_pilot"))
             # Everyone the site names, before the title filter: shows whether a
             # miss is "nobody listed" or "listed, but not a buyer role".
-            members = await scout._scrape_team_page(domain)
-            entry["people_on_site"] = [
-                {"name": f"{m.get('first_name', '')} {m.get('last_name', '')}".strip(),
-                 "title": m.get("title", ""), "url": m.get("evidence_url", "")}
-                for m in members]
-            contacts = await scout._contacts_from_company(
-                company_id=company_id, domain=domain, company_name=row["company_name"],
-                industry="Insurance", source="dngun2_pilot")
-            entry["contacts"] = [
-                {"name": c.full_name(), "title": c.title, "email": c.email,
-                 "email_status": c.email_status, "source_url": c.source_url}
-                for c in contacts]
-            for c in entry["contacts"]:
-                if is_person(c) and c["email_status"] == "invalid":
-                    await retry_patterns(c, domain, env)
+            entry["people_on_site"], entry["contacts"] = await _sellbird_pass(
+                scout, state, row, domain, company_id, env)
+            # Nobody named over plain HTTP: read the site in a real browser and
+            # give Sellbird the rendered pages (its people/email logic runs as-is).
+            if browser is not None and not any(is_person(c) for c in entry["contacts"]):
+                site, entry["browser"] = await browser.read_site(domain)
+                if site is not None:
+                    host = scout._host(domain)
+                    scout.__dict__.setdefault("_site_reads", {})[host] = site
+                    scout.__dict__.setdefault("_challenged", set()).discard(host)
+                    people, contacts = await _sellbird_pass(scout, state, row, domain, company_id, env)
+                    entry["people_on_site"] = people or entry["people_on_site"]
+                    if any(is_person(c) for c in contacts):
+                        entry["contacts"] = contacts
+            # Still nobody: people named next to a role in news teasers and posts.
+            if not any(is_person(c) for c in entry["contacts"]):
+                site = scout.__dict__.get("_site_reads", {}).get(scout._host(domain)) or {}
+                for m in role_mentions(site.get("pages", []), domain):
+                    if not scout._title_matches_icp(m["title"]):
+                        continue
+                    email, status = await scout._resolve_email(m["first_name"], m["last_name"], domain)
+                    contact = {"name": f"{m['first_name']} {m['last_name']}", "title": m["title"],
+                               "email": email, "email_status": status, "source_url": m["url"]}
+                    if status == "invalid":
+                        await retry_patterns(contact, domain, env)
+                    entry["contacts"].insert(0, contact)
+                    entry["people_on_site"].append({"name": contact["name"], "title": m["title"], "url": m["url"]})
+            # Named, but every guessed address failed: ask Hunter for that person.
+            if hunter_key:
+                for c in [c for c in entry["contacts"] if is_person(c) and c["email_status"] == "invalid"][:hunter_limit]:
+                    await hunter_find_email(c, domain, hunter_key, env)
             # Blocked site (bot check) or nobody named: ask Hunter instead.
             if hunter_key and not any(is_person(c) for c in entry["contacts"]):
                 found = await hunter_people(domain, hunter_key, hunter_limit, env)
@@ -155,7 +350,8 @@ async def enrich(rows, max_per_company, config_path, hunter_key="", hunter_limit
             entry["error"] = f"{type(e).__name__}: {e}"[:300]
         entry["seconds"] = round(time.monotonic() - started, 1)
         named = [c for c in entry["contacts"] if is_person(c)]
-        print(f"{domain:28} on_site={len(entry['people_on_site']):3} hunter={entry.get('hunter', '-')} buyers={len(named)} "
+        print(f"{domain:22} on_site={len(entry['people_on_site']):3} browser={entry.get('browser', '-')!r} "
+              f"hunter={entry.get('hunter', '-')} buyers={len(named)} "
               f"emails={[c['email_status'] for c in named]} {entry['error']}", flush=True)
         results.append(entry)
     return results
@@ -228,6 +424,8 @@ def main():
     p.add_argument("--max-per-company", type=int, default=5)
     p.add_argument("--config", default=None, help="sellbird.yaml (default: Sellbird's own)")
     p.add_argument("--dngun-url", default="", help="e.g. http://127.0.0.1:8000")
+    p.add_argument("--no-browser", action="store_true",
+                   help="don't retry sites that name nobody in a real browser (needs playwright + chromium)")
     p.add_argument("--hunter-limit", type=int, default=5,
                    help="max people per company from Hunter (1 credit each); needs HUNTER_API_KEY")
     p.add_argument("--allow-status", default="verified,risky",
@@ -240,7 +438,15 @@ def main():
     # Hunter credits on pattern guesses for every company. Only the fallback
     # for sites with nobody named uses it.
     hunter_key = os.environ.pop("HUNTER_API_KEY", "").strip()
-    results = asyncio.run(enrich(rows, args.max_per_company, args.config, hunter_key, args.hunter_limit))
+    async def run():
+        browser = None if args.no_browser else BrowserReader()
+        try:
+            return await enrich(rows, args.max_per_company, args.config, hunter_key, args.hunter_limit, browser)
+        finally:
+            if browser is not None:
+                await browser.close()
+
+    results = asyncio.run(run())
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
