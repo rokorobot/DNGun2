@@ -218,3 +218,120 @@ def test_accept_reuses_existing_prospect_and_dismiss(tmp_path):
     assert len(client.get("/prospects").json()) == 1
 
     assert client.post("/opportunities/OP-MISSING/dismiss").status_code == 404
+
+
+# --- News sources: GDELT with NewsData.io fallback --------------------------
+
+
+import json as _json
+
+import backend.app.radar as radar_mod
+
+
+@pytest.fixture
+def fresh_sources(monkeypatch):
+    monkeypatch.setattr(radar_mod, "_source_down_until", {})
+    return monkeypatch
+
+
+def test_fetch_news_falls_back_when_gdelt_fails(fresh_sources):
+    def gdelt(query, *, timespan, max_records):
+        raise RuntimeError("GDELT HTTP 429 (rate limited, try later)")
+
+    def newsdata(query, *, timespan, max_records):
+        return [{"url": "u", "title": "RobotStore raises seed"}]
+
+    fresh_sources.setattr(radar_mod, "NEWS_SOURCES", {"gdelt": gdelt, "newsdata": newsdata})
+    fresh_sources.setenv("NEWSDATA_API_KEY", "k")
+    query = build_queries({"keywords": ["robotstore"], "markets": ["GLOBAL"]})[0]["query"]
+
+    assert radar_mod.fetch_news(query, timespan="7d", max_records=10)[0]["title"] == "RobotStore raises seed"
+
+
+def test_fetch_news_skips_newsdata_without_key_and_reports_every_failure(fresh_sources):
+    def gdelt(query, *, timespan, max_records):
+        raise RuntimeError("GDELT HTTP 429")
+
+    fresh_sources.setattr(radar_mod, "NEWS_SOURCES", {"gdelt": gdelt, "newsdata": None})
+    fresh_sources.delenv("NEWSDATA_API_KEY", raising=False)
+
+    with pytest.raises(RuntimeError) as error:
+        radar_mod.fetch_news("robotstore", timespan="7d", max_records=10)
+    assert "gdelt: GDELT HTTP 429" in str(error.value)
+    assert "NEWSDATA_API_KEY not set" in str(error.value)
+
+
+def test_failed_source_is_skipped_for_the_rest_of_a_scan(fresh_sources):
+    calls = []
+
+    def gdelt(query, *, timespan, max_records):
+        calls.append(query)
+        raise RuntimeError("GDELT HTTP 429")
+
+    fresh_sources.setattr(radar_mod, "NEWS_SOURCES", {"gdelt": gdelt, "newsdata": lambda q, **_: []})
+    fresh_sources.setenv("NEWSDATA_API_KEY", "k")
+
+    radar_mod.fetch_news("a", timespan="7d", max_records=10)
+    radar_mod.fetch_news("b", timespan="7d", max_records=10)
+    assert calls == ["a"]  # GDELT's ~45 s of retries are paid once, not per query
+
+
+def test_newsdata_query_fits_free_plan_limit():
+    terms = ["raises", "funding", "seed", "series a", "launches", "startup", "founded", "rebrand", "acquires"]
+    q = radar_mod._newsdata_q(["robotstore", "robot", "store"], terms, 100)
+    assert len(q) <= 100
+    assert q.startswith("(robotstore OR robot OR store) AND (raises OR funding OR seed")
+    assert '"series a"' in q  # phrases stay quoted
+
+    many = radar_mod._newsdata_q([f"keyword{i}" for i in range(20)], terms, 100)
+    assert len(many) <= 100 and many.startswith("(keyword0 OR")
+    assert radar_mod._newsdata_q(["stockexchange"], [], 100) == "stockexchange"
+
+
+def test_fetch_newsdata_builds_request_and_parses_results(fresh_sources):
+    seen = {}
+
+    class _Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return _json.dumps({"status": "success", "results": [
+                {"title": "RobotStore raises $4M seed", "url": "https://news.example/a",
+                 "source": {"name": "News", "url": "https://news.example"},
+                 "country": ["united kingdom"], "language": "english",
+                 "published_at": "2026-12-24T10:00:00Z"},
+                {"title": "", "url": "https://news.example/empty"},
+            ]}).encode()
+
+    def fake_urlopen(request, timeout):
+        seen["url"] = request.full_url
+        return _Response()
+
+    fresh_sources.setenv("NEWSDATA_API_KEY", "secret-key")
+    fresh_sources.setattr(radar_mod.urllib.request, "urlopen", fake_urlopen)
+    query = build_queries({"keywords": ["robotstore", "robot"], "markets": ["GB"]})[0]["query"]
+
+    articles = radar_mod.fetch_newsdata(query, timespan="7d", max_records=75)
+
+    assert articles == [{"url": "https://news.example/a", "title": "RobotStore raises $4M seed",
+                         "source_domain": "news.example", "source_country": "united kingdom",
+                         "language": "english", "published_at": "2026-12-24T10:00:00Z"}]
+    params = dict(p.split("=", 1) for p in seen["url"].split("?", 1)[1].split("&"))
+    assert params["q_in_title"].startswith("%28robotstore+OR+robot%29+AND+%28raises")
+    assert params["country"] == "gb" and params["language"] == "en"
+    assert params["size"] == "10" and "timeframe" not in params  # free plan: 403 on timeframe
+
+
+def test_fetch_newsdata_hides_the_api_key_in_errors(fresh_sources):
+    def fake_urlopen(request, timeout):
+        raise radar_mod.urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, None)
+
+    fresh_sources.setenv("NEWSDATA_API_KEY", "secret-key")
+    fresh_sources.setattr(radar_mod.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(RuntimeError) as error:
+        radar_mod.fetch_newsdata("robotstore", timespan="7d", max_records=10)
+    assert "401" in str(error.value) and "secret-key" not in str(error.value)

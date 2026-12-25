@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import re
 import time
 import urllib.error
@@ -17,18 +18,26 @@ import yaml
 
 # ---------------------------------------------------------------------------
 # Opportunity Radar engine (MVP 2.0). Pure functions plus one network call
-# (fetch_gdelt). Rules live in rules/radar.yaml.
+# (fetch_news, which tries each news source). Rules live in rules/radar.yaml.
 #
 #   domain -> watch profile (keywords + markets) -> news queries
 #   headline x profile -> match score with explanation lines
 #
-# News source: the GDELT DOC 2.0 API (free and open, commercial use allowed;
-# one request per 5 seconds). Google News RSS is NOT used: its terms limit
-# the feed to personal, non-commercial use.
+# News sources, tried in the order of `news_sources` in radar.yaml:
+#   gdelt    GDELT DOC 2.0 API: free and open, commercial use allowed, one
+#            request per 5 seconds. Often answers 429 even below that.
+#   newsdata NewsData.io: needs NEWSDATA_API_KEY. Terms allow internal
+#            business use with attribution ("Powered by NewsData.io API").
+#            Free plan: 200 requests/day, 10 articles each, 100-character
+#            queries, last 48 hours only, 12-hour delay.
+# Google News RSS is NOT used: its terms limit the feed to personal,
+# non-commercial use.
 # ---------------------------------------------------------------------------
 
 RULES_PATH = Path(__file__).resolve().parent / "rules" / "radar.yaml"
 GDELT_URL = "https://api.gdeltproject.org/api/v2/doc/doc"
+NEWSDATA_URL = "https://newsdata.io/api/2/news"
+NEWSDATA_KEY_ENV = "NEWSDATA_API_KEY"
 GDELT_MIN_INTERVAL_SECONDS = 5.5
 GDELT_RETRY_BACKOFF_SECONDS = (15, 30)  # waits before retrying a rate-limited request
 GENERIC_TLD_MARKET = "GLOBAL"
@@ -201,6 +210,19 @@ def _any_of(terms: list[str]) -> str:
     return quoted[0] if len(quoted) == 1 else "(" + " OR ".join(quoted) + ")"
 
 
+class NewsQuery(str):
+    """A GDELT query string that also carries its parts, so other news sources
+    can build their own query. Still a plain str for GDELT and test fakes."""
+
+    def __new__(cls, text: str, *, keywords: list[str], market: str, language: str, terms: list[str] = ()):
+        query = super().__new__(cls, text)
+        query.keywords = list(keywords)
+        query.terms = list(terms)
+        query.market = market
+        query.language = language
+        return query
+
+
 def build_queries(profile: dict, rules: dict | None = None) -> list[dict]:
     """One GDELT query per market: (keywords) (event terms) + source filters."""
     rules = rules or load_radar_rules()
@@ -217,7 +239,11 @@ def build_queries(profile: dict, rules: dict | None = None) -> list[dict]:
             country_part = f" sourcecountry:{countries[0]}"
         elif countries:
             country_part = " (" + " OR ".join(f"sourcecountry:{c}" for c in countries) + ")"
-        queries.append({"market": market, "query": f"{keyword_part} {event_part}{country_part}"})
+        text = f"{keyword_part} {event_part}{country_part}"
+        queries.append({
+            "market": market,
+            "query": NewsQuery(text, keywords=profile["keywords"], market=market, language=language, terms=terms),
+        })
     return queries
 
 
@@ -262,6 +288,117 @@ def fetch_gdelt(query: str, *, timespan: str, max_records: int) -> list[dict]:
         for a in articles
         if a.get("url") and a.get("title")
     ]
+
+
+def fetch_newsdata(query: str, *, timespan: str, max_records: int, rules: dict | None = None) -> list[dict]:
+    """NewsData.io headline search: (domain keywords) AND (event words), cut to
+    the free plan's 100 characters. Headlines only (`q_in_title`), because
+    match_headline scores headlines; a body-text search fills the 10 result
+    slots with articles that merely mention "store" somewhere."""
+    api_key = os.environ.get(NEWSDATA_KEY_ENV, "").strip()
+    if not api_key:
+        raise RuntimeError(f"NewsData.io: {NEWSDATA_KEY_ENV} is not set")
+    rules = rules or load_radar_rules()
+    settings = rules.get("newsdata", {})
+    keywords = getattr(query, "keywords", None) or [str(query)]
+    params = {
+        "apikey": api_key,
+        "q_in_title": _newsdata_q(keywords, getattr(query, "terms", []), int(settings.get("max_query_chars", 100))),
+        "size": min(max_records, int(settings.get("size", 10))),
+    }
+    # The free plan rejects `timeframe` (403) and returns the last 48 hours anyway.
+    if settings.get("use_timeframe"):
+        params["timeframe"] = min(_timespan_hours(timespan), int(settings.get("max_hours", 48)))
+    market = getattr(query, "market", GENERIC_TLD_MARKET)
+    if market != GENERIC_TLD_MARKET:
+        params["country"] = settings.get("countries", {}).get(market, market.lower())
+    language = settings.get("languages", {}).get(getattr(query, "language", "english"))
+    if language:
+        params["language"] = language
+    url = f"{NEWSDATA_URL}?{urllib.parse.urlencode(params)}"
+    request = urllib.request.Request(url, headers={"User-Agent": "DNGun-radar/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=40) as response:
+            body = json.loads(response.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as error:
+        try:
+            raw = error.read() or b""
+            detail = (raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw))[:200]
+        except Exception:  # an error response without a readable body
+            detail = error.reason or ""
+        raise RuntimeError(f"NewsData.io HTTP {error.code}: {detail}".replace(api_key, "***")) from error
+    if body.get("status") != "success":
+        raise RuntimeError(f"NewsData.io: {str(body.get('results') or body)[:200]}".replace(api_key, "***"))
+    return [
+        {
+            "url": a.get("url") or a.get("link"),
+            "title": (a.get("title") or "").strip(),
+            "source_domain": urllib.parse.urlparse((a.get("source") or {}).get("url") or "").hostname
+            or a.get("source_id"),
+            "source_country": ", ".join(a.get("country") or []) or None,
+            "language": a.get("language"),
+            "published_at": a.get("published_at") or a.get("pubDate"),
+        }
+        for a in body.get("results") or []
+        if (a.get("url") or a.get("link")) and a.get("title")
+    ]
+
+
+def _newsdata_q(keywords: list[str], terms: list[str], limit: int) -> str:
+    """`(k1 OR k2) AND (t1 OR t2 ...)` within `limit` characters. Keywords come
+    first (trailing ones dropped if needed); then as many event words as fit.
+    Without room for one event word, the keywords are sent alone."""
+
+    def group(items: list[str]) -> str:
+        quoted = [_quote(item) for item in items]
+        return quoted[0] if len(quoted) == 1 else "(" + " OR ".join(quoted) + ")"
+
+    kept = list(keywords)
+    while len(kept) > 1 and len(group(kept)) > limit:
+        kept.pop()
+    query = group(kept)[:limit]
+    events: list[str] = []
+    for term in terms:
+        candidate = f"{query} AND {group(events + [term])}"
+        if len(candidate) > limit:
+            break
+        events.append(term)
+    return f"{query} AND {group(events)}" if events else query
+
+
+def _timespan_hours(timespan: str) -> int:
+    match = re.fullmatch(r"(\d+)\s*([hdw])", timespan.strip().lower())
+    if not match:
+        return 48
+    return int(match.group(1)) * {"h": 1, "d": 24, "w": 168}[match.group(2)]
+
+
+NEWS_SOURCES = {"gdelt": fetch_gdelt, "newsdata": fetch_newsdata}
+SOURCE_COOLDOWN_SECONDS = 600  # after a failure, skip that source for 10 minutes
+_source_down_until: dict[str, float] = {}
+
+
+def fetch_news(query: str, *, timespan: str, max_records: int) -> list[dict]:
+    """Try each source in `news_sources` (radar.yaml) and use the first that
+    answers. A source that answers with no articles counts as an answer.
+    Raises only if every source failed, listing each failure."""
+    rules = load_radar_rules()
+    errors = []
+    for name in rules.get("news_sources", ["gdelt"]):
+        if name == "newsdata" and not os.environ.get(NEWSDATA_KEY_ENV, "").strip():
+            errors.append(f"newsdata: skipped, {NEWSDATA_KEY_ENV} not set")
+            continue
+        if time.monotonic() < _source_down_until.get(name, 0.0):
+            errors.append(f"{name}: skipped, failed in the last {SOURCE_COOLDOWN_SECONDS // 60} min")
+            continue
+        try:
+            return NEWS_SOURCES[name](query, timespan=timespan, max_records=max_records)
+        except Exception as error:  # fall through to the next source
+            # GDELT retries a 429 for ~45 s before failing; don't pay that on
+            # every query of a scan while it is down.
+            _source_down_until[name] = time.monotonic() + SOURCE_COOLDOWN_SECONDS
+            errors.append(f"{name}: {error}")
+    raise RuntimeError("all news sources failed: " + "; ".join(errors))
 
 
 def _gdelt_date(value: str | None) -> str | None:

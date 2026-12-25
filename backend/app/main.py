@@ -16,7 +16,7 @@ from .learning import (
     calculate_signal_performance,
     render_learning_markdown,
 )
-from .radar import RateLimiter, fetch_gdelt
+from .radar import RateLimiter, fetch_news
 from .radar_service import RadarError, RadarService
 from .hypothesis_assist import (
     MAX_PROMPT_EVIDENCE,
@@ -973,7 +973,7 @@ def create_app(
 
     def get_radar(session: Session = Depends(get_session)) -> RadarService:
         limiter = RateLimiter(radar_interval) if radar_interval is not None else None
-        return RadarService(session, fetch=radar_fetch or fetch_gdelt, limiter=limiter)
+        return RadarService(session, fetch=radar_fetch or fetch_news, limiter=limiter)
 
     def radar_call(operation):
         try:
